@@ -28,6 +28,7 @@ task('Se brosser les dents', '🦷', 1, maison, { kind: 'planned', days: [1, 2, 
 task('Mettre la table', '🍽️', 3, maison);
 db.rewards.push({ id: uid(), name: '30 min de tablette', emoji: '📱', cost: 10, category_id: ecran.id, active: true });
 db.rewards.push({ id: uid(), name: 'Une glace', emoji: '🍦', cost: 15, category_id: fri.id, active: true });
+db.rewards.push({ id: uid(), name: 'Choisir le film du soir', emoji: '🎬', cost: 20, category_id: ecran.id, active: true });
 
 const ok = (data = null) => ({ ok: true, data });
 const fail = (error, extra = {}) => ({ ok: false, error, ...extra });
@@ -326,30 +327,25 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     await col('Léa').locator('.kidcol__earned', { hasText: '★ 8' }).waitFor(); // 2 + 3 (team) + 3
     expect(await page.locator('.lock-btn__badge, .kidcol__pending, .is-pending').count() === 0, 'no pending UI');
   });
-  await step('Kid space: Ma journée with bonus at the end, boutique; no Bonus tab', async () => {
-    await page.locator('.kidcol__avatar').first().click();
-    await page.getByRole('heading', { name: /Ma journée/ }).waitFor();
-    await page.locator('.kidspace__name', { hasText: 'Léa' }).waitFor();
-    await page.waitForTimeout(500); await shot('09-kidspace-day');
-    expect(await page.locator('.dock__tab').count() === 2, 'two tabs: Ma journée + Boutique');
-    const bonus = page.locator('.group--bonus .chip-task', { hasText: 'Mettre la table' });
-    expect(await page.locator('.group').last().evaluate((el) => el.classList.contains('group--bonus')), 'bonus is the last section');
-    await bonus.click();
-    await until(() => comp(db.tasks[2].id, lea.id, today), 'bonus done');
-    await bonus.and(page.locator('.is-done')).waitFor();
-    await page.waitForTimeout(300); await shot('10-kidspace-bonus');
-    await page.getByRole('link', { name: /Boutique/ }).click();
+  await step('Boutique: big button on the board, back button, avatar is not a link', async () => {
+    expect(await page.locator('.kidcol a').count() === 0, 'no links in columns (avatar/name are plain)');
+    await page.getByRole('link', { name: 'La boutique' }).click();
+    await page.getByRole('heading', { name: /La boutique/ }).waitFor();
     await page.getByText('Une glace').waitFor();
+    await page.waitForTimeout(500); await shot('09-boutique');
     await page.getByRole('link', { name: 'Retour au tableau de la famille' }).click();
     await col('Tom').waitFor();
+    await page.goto(BASE + `/enfant/${lea.id}`);
+    await col('Léa').waitFor();
+    expect(!page.url().includes('/enfant'), 'old kid view URL redirects to the board');
   });
-  await step('Kid space returns to the board after 2 min idle', async () => {
+  await step('Boutique returns to the board after 2 min idle', async () => {
     await page.clock.install();
-    await page.goto(BASE + `/enfant/${tom.id}`);
-    await page.locator('.kidspace__name', { hasText: 'Tom' }).waitFor();
+    await page.goto(BASE + '/boutique');
+    await page.getByText('Une glace').waitFor();
     await page.clock.fastForward(2 * 60 * 1000 + 500);
     await col('Léa').waitFor();
-    expect(!page.url().includes('/enfant/'), 'back on board');
+    expect(!page.url().includes('/boutique'), 'back on board');
   });
   await step('Other days: kids cannot tick; navigation arrows', async () => {
     await page.goto(BASE + '/');
@@ -435,7 +431,14 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     await page.locator('.kidpicker__chip', { hasText: 'Tom' }).click();
     await page.locator('.kidcol:visible .kidcol__name', { hasText: 'Tom' }).waitFor();
     expect(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), 'no horizontal overflow');
+    expect(!(await page.locator('.shopbtn__label').isVisible()), 'phone: Boutique button is icon only');
     await page.waitForTimeout(500); await shot('12-board-phone');
+    await page.locator('.shopbtn').click();
+    await page.getByText('Une glace').waitFor();
+    const boxes = await page.locator('.grid__cell').evaluateAll((els) => els.slice(0, 2).map((e) => e.getBoundingClientRect().top));
+    expect(boxes.length < 2 || Math.abs(boxes[0] - boxes[1]) < 2, 'phone: 2 reward cards per row');
+    expect(!(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), 'boutique: no horizontal overflow');
+    await page.waitForTimeout(500); await shot('15-boutique-phone');
     await page.setViewportSize({ width: 1180, height: 820 });
   });
   await step('Offline: last board still shown', async () => {

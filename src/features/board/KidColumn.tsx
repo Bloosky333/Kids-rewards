@@ -1,5 +1,4 @@
 import type { CSSProperties } from 'react'
-import { Link } from 'react-router-dom'
 import { slotInfo } from '../../lib/constants'
 import type { Board, BoardItem, BoardKid, BonusItem } from '../../lib/types'
 import { currentSlot, groupBySlot, isPastSlot } from './slots'
@@ -23,11 +22,9 @@ export function KidColumn({ kid, board, index, busy, onTap }: Props) {
   return (
     <section className={`kidcol c-${kid.color} ${finished ? 'is-finished' : ''}`} style={{ '--i': index } as CSSProperties} aria-label={kid.name}>
       <header className="kidcol__head">
-        <Link to={`/enfant/${kid.id}`} className="kidcol__avatar" aria-label={`Ouvrir l'espace de ${kid.name}`}>
-          <span aria-hidden="true">{kid.emoji}</span>
-        </Link>
+        <span className="kidcol__avatar" aria-hidden="true"><span>{kid.emoji}</span></span>
         <div className="kidcol__who">
-          <Link to={`/enfant/${kid.id}`} className="kidcol__name">{kid.name}</Link>
+          <span className="kidcol__name">{kid.name}</span>
           <div className="kidcol__pts"><span className="kidcol__earned">★ {kid.totals.approved}</span></div>
         </div>
       </header>

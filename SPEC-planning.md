@@ -239,3 +239,9 @@ Week view on the board, 🔥 streaks and history charts, night mode and screensa
 - **The board header** shows only the avatar, the name and today's ★. The "x/x" count and the progress bar are removed.
 - **Bonus missions** sit at the bottom of each column, under "N'importe quand", in a **🎁 Bonus** group. In the kid space they end the **Ma journée** tab, and the separate Bonus tab is removed (tabs: Ma journée · Boutique).
 - **Parent mode** opens on 🎯 Missions. "📋 Corriger un jour" moved to the Missions header.
+
+## 12. Changes (29 Nov)
+
+- **The per-kid view is removed.** Avatars and names on the board are plain, with no link. Old `/enfant/...` URLs go back to the board.
+- **The Boutique has a big "🎁 Boutique" button** in the board header, next to 🔒. Below 600 px wide it shows only the 🎁 icon. It opens a full-screen Boutique page with a "🏠 Tableau" back button, which returns to the board after 2 minutes without use.
+- **Reward cards on phones** (< 480 px) show 2 per row, with a smaller bubble, name and price.

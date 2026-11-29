@@ -761,3 +761,42 @@ a { color: var(--violet); }
 /* bonus missions at the bottom of a column / of Ma journée */
 .slotgroup--bonus { margin-top: 4px; padding-top: 12px; border-top: 2px dashed color-mix(in srgb, var(--cs, #8b5cf6) 45%, transparent); border-radius: 0; }
 .group--bonus { margin-top: 34px; }
+
+/* ---------- Boutique access & page ---------- */
+.board__actions { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+.shopbtn {
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 64px; padding: 6px 24px 6px 8px;
+  font-size: 22px; font-weight: 700; color: #fff; text-decoration: none;
+  background: var(--grad);
+  border-radius: 999px;
+  box-shadow: 0 10px 24px rgba(236, 72, 153, 0.35);
+  transition: transform 0.15s cubic-bezier(.3, 1.6, .5, 1);
+}
+.shopbtn:active { transform: scale(0.94); }
+.shopbtn__icon {
+  width: 50px; height: 50px; display: grid; place-items: center;
+  font-size: 30px; border-radius: 50%; background: rgba(255, 255, 255, 0.25);
+  animation: float 4.5s ease-in-out infinite;
+}
+/* small screens: icon only */
+@media (max-width: 600px) {
+  .shopbtn { padding: 4px; min-height: 0; }
+  .shopbtn__label { display: none; }
+  .shopbtn__icon { width: 48px; height: 48px; font-size: 26px; }
+}
+.boutique { min-height: 100dvh; }
+.boutique__head { position: sticky; top: 0; z-index: 15; display: flex; align-items: center; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); }
+.boutique__main { max-width: 1280px; margin: 0 auto; padding: 0 16px 48px; animation: page-in 0.35s ease backwards; }
+.kidcol__name { cursor: default; }
+
+/* reward cards: 2 per row and more compact on phones */
+@media (max-width: 479px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .card { padding: 14px 8px 12px; gap: 6px; border-radius: 22px; }
+  .card__bubble { width: 64px; height: 64px; }
+  .card__emoji { font-size: 38px; }
+  .card__name { font-size: 16px; }
+  .points--md { font-size: 17px; padding: 2px 10px 2px 3px; }
+  .points--md .points__coin { width: 22px; height: 22px; font-size: 12px; }
+}

@@ -48,9 +48,15 @@ export function BoardPage() {
           </div>
           <button className="icon-btn daynav__btn" onClick={() => go(1)} aria-label="Jour suivant" disabled={!b}>▶</button>
         </div>
-        <Link to="/parent" className="lock-btn lock-btn--inline" aria-label="Mode parent">
-          {pin ? '🔓' : '🔒'}
-        </Link>
+        <div className="board__actions">
+          <Link to="/boutique" className="shopbtn" aria-label="La boutique">
+            <span className="shopbtn__icon" aria-hidden="true">🎁</span>
+            <span className="shopbtn__label">Boutique</span>
+          </Link>
+          <Link to="/parent" className="lock-btn lock-btn--inline" aria-label="Mode parent">
+            {pin ? '🔓' : '🔒'}
+          </Link>
+        </div>
       </header>
 
       {pin && (
