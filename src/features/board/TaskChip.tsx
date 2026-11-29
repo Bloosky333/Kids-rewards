@@ -23,7 +23,6 @@ export function TaskChip({ item, size = 'sm', busy, onTap }: Props) {
       aria-pressed={done}
       aria-label={`${item.name}, ${done ? 'fait' : 'à faire'}`}
     >
-      <span className="chip-task__check" aria-hidden="true">{done ? '✓' : ''}</span>
       <span className="chip-task__emoji" aria-hidden="true">{item.emoji}</span>
       <span className="chip-task__body">
         <span className="chip-task__name">{item.name}</span>
@@ -38,6 +37,7 @@ export function TaskChip({ item, size = 'sm', busy, onTap }: Props) {
           )}
         </span>
       </span>
+      <span className="chip-task__check" aria-hidden="true">{done ? '✓' : ''}</span>
     </button>
   )
 }

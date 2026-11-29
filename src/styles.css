@@ -800,3 +800,17 @@ a { color: var(--violet); }
   .points--md { font-size: 17px; padding: 2px 10px 2px 3px; }
   .points--md .points__coin { width: 22px; height: 22px; font-size: 12px; }
 }
+
+/* checkbox on the right side of a task */
+.chip-task { padding: 9px 10px 9px 12px; }
+.chip-task--lg { padding: 14px 14px 14px 16px; }
+.chip-task__check { margin-left: auto; }
+
+/* header buttons: Boutique and lock share the same height */
+.lock-btn--inline { width: 56px; height: 56px; opacity: 1; }
+.shopbtn { height: 56px; min-height: 0; padding: 4px 18px 4px 4px; font-size: 18px; gap: 8px; box-shadow: 0 6px 16px rgba(236, 72, 153, 0.28); }
+.shopbtn__icon { width: 48px; height: 48px; font-size: 26px; }
+@media (max-width: 600px) {
+  .shopbtn { width: 56px; padding: 0; justify-content: center; }
+  .shopbtn__icon { width: 48px; height: 48px; background: none; }
+}
