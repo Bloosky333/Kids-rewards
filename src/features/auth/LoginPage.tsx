@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { authErrorMessage } from '../../lib/auth'
+import { errorMessage, requestInviteLink } from '../../lib/api'
 import { appUrl, supabase } from '../../lib/supabase'
 
 /** Error carried back in the URL by an email link that no longer works (e.g. #error_code=otp_expired). */
@@ -37,8 +38,15 @@ export function LoginPage() {
         email: email.trim(),
         options: { shouldCreateUser: false, emailRedirectTo: appUrl('/') },
       })
-      if (error) setError(authErrorMessage(error))
-      else setInfo('Lien envoyé ! Ouvre ton email sur cet appareil et touche le lien. ✉️')
+      if (!error) return setInfo('Lien envoyé ! Ouvre ton email sur cet appareil et touche le lien. ✉️')
+      // Invited but never opened the invite: Supabase refuses magic links until then, so send the invite again.
+      if (['otp_disabled', 'signup_disabled', 'user_not_found'].includes(error.code ?? '')) {
+        const res = await requestInviteLink(email.trim())
+        if (res.ok && res.data.sent)
+          return setInfo("Ton invitation n'était pas encore ouverte : on te l'a renvoyée. Ouvre l'email « invitation » et touche le lien. ✉️")
+        if (!res.ok) return setError(errorMessage(res))
+      }
+      setError(authErrorMessage(error))
     })
 
   const signIn = (e: FormEvent) => {

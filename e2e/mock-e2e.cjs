@@ -188,7 +188,7 @@ const rpc = {
 const famA = { id: uid(), name: 'Notre famille', timezone: 'Europe/Brussels', status: 'active', data: db, created_at: new Date().toISOString() };
 const families = [famA];
 const users = [];
-const addUser = (email, extra = {}) => { const u = { id: uid(), email, password: null, family: null, first_name: null, super_admin: false, authAt: 0, ...extra }; users.push(u); return u; };
+const addUser = (email, extra = {}) => { const u = { id: uid(), email, password: null, family: null, first_name: null, super_admin: false, authAt: 0, confirmed: true, ...extra }; users.push(u); return u; };
 const owner = addUser('owner@example.test', { password: 'secret-owner', family: famA, first_name: 'Tianwei', super_admin: true });
 const invites = [];
 let me = null; // account of the current request
@@ -257,8 +257,9 @@ function accountsFn(body) {
     if (body.action === 'invite') r = createInvite({ p_pin: body.pin, p_email: body.email, p_kind: body.kind });
     else { const s = check(body.pin); if (s !== 'ok') return authFail(s); const i = invites.find((x) => x.id === body.invite_id && x.status === 'pending'); if (!i || !canManage(i)) return fail('not_found'); i.expires_at = new Date(Date.now() + 7 * 864e5).toISOString(); r = ok(inviteOut(i)); }
     if (!r.ok) return r;
-    if (!users.some((u) => u.email === r.data.email)) addUser(r.data.email); // Supabase creates the account when inviting
-    emails.push({ to: r.data.email, kind: r.data.user_exists ? 'magiclink' : 'invite', redirect: body.redirect_to });
+    if (!users.some((u) => u.email === r.data.email)) addUser(r.data.email, { confirmed: false }); // Supabase creates an unconfirmed account when inviting
+    const invitee = users.find((u) => u.email === r.data.email);
+    emails.push({ to: r.data.email, kind: invitee.confirmed ? 'magiclink' : 'invite', redirect: body.redirect_to });
     return ok({ ...r.data, email_sent: true });
   }
   if (body.action === 'delete_family') {
@@ -275,7 +276,7 @@ const authUser = (u) => ({ id: u.id, aud: 'authenticated', role: 'authenticated'
 const sessionFor = (u) => ({ access_token: 'tok-' + u.id, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'ref-' + u.id, user: authUser(u) });
 const tokenUser = (req) => { const m = (req.headers()['authorization'] || '').match(/^Bearer tok-(.+)$/); return m ? users.find((u) => u.id === m[1]) || null : null; };
 /** The URL an email link would open (implicit flow: tokens in the hash). */
-const linkFor = (email, type, redirect = BASE + '/') => { const u = users.find((x) => x.email === email); u.authAt = Date.now(); const s = sessionFor(u);
+const linkFor = (email, type, redirect = BASE + '/') => { const u = users.find((x) => x.email === email); u.authAt = Date.now(); u.confirmed = true; const s = sessionFor(u);
   return `${redirect}#access_token=${s.access_token}&refresh_token=${s.refresh_token}&expires_in=3600&expires_at=${s.expires_at}&token_type=bearer&type=${type}`; };
 const json = (r, status, body) => r.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: body === undefined ? '' : JSON.stringify(body) });
 async function authRoute(r) {
@@ -289,7 +290,7 @@ async function authRoute(r) {
     u.authAt = Date.now(); return json(r, 200, sessionFor(u));
   }
   if (p === '/token') { const u = users.find((x) => 'ref-' + x.id === body.refresh_token); return u ? json(r, 200, sessionFor(u)) : json(r, 400, { error_code: 'refresh_token_not_found' }); }
-  if (p === '/otp') { const u = users.find((x) => x.email === (body.email || '').toLowerCase()); if (!u) return json(r, 422, { code: 'otp_disabled', error_code: 'otp_disabled', msg: 'Signups not allowed for otp' }); emails.push({ to: u.email, kind: 'magiclink' }); return json(r, 200, {}); }
+  if (p === '/otp') { const u = users.find((x) => x.email === (body.email || '').toLowerCase()); if (!u || !u.confirmed) return json(r, 422, { code: 'otp_disabled', error_code: 'otp_disabled', msg: 'Signups not allowed for otp' }); emails.push({ to: u.email, kind: 'magiclink' }); return json(r, 200, {}); }
   if (p === '/recover') { emails.push({ to: body.email, kind: 'recovery' }); return json(r, 200, {}); }
   if (p === '/logout') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
   if (p === '/user') { const u = tokenUser(req); if (!u) return json(r, 401, { code: 'bad_jwt' }); if (req.method() === 'PUT' && body.password) u.password = body.password; return json(r, 200, authUser(u)); }
@@ -299,9 +300,16 @@ async function functionsRoute(r) {
   if (offline) return r.abort();
   const req = r.request();
   if (req.method() === 'OPTIONS') return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+  const fbody = req.postDataJSON() || {};
+  if (fbody.action === 'login_link') { // no session needed: re-sends a pending invite to an unconfirmed account
+    const email = (fbody.email || '').trim().toLowerCase();
+    const pending = invites.some((i) => i.email === email && i.status === 'pending');
+    if (pending) emails.push({ to: email, kind: users.find((u) => u.email === email)?.confirmed ? 'magiclink' : 'invite', redirect: fbody.redirect_to });
+    return json(r, 200, { ok: true, data: { sent: pending } });
+  }
   me = tokenUser(req); if (!me) return json(r, 401, { ok: false, error: 'not_allowed' });
   db = famOf(me) ? me.family.data : newFamilyData();
-  return json(r, 200, accountsFn(req.postDataJSON() || {}));
+  return json(r, 200, accountsFn(fbody));
 }
 
 let offline = false;
@@ -650,8 +658,18 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     await page.locator('.row', { hasText: 'bob@example.test' }).getByText('Nouvelle famille').waitFor();
     await page.waitForTimeout(400); await shot('21-admin');
   });
-  await step('Invitee opens the link: welcome, creates a separate family', async () => {
+  await step('Invitee asks a magic link before opening the invite: the invite is sent again', async () => {
     await signOutUi();
+    await page.getByLabel('Email').fill('bob@example.test');
+    const before = emails.length;
+    await page.getByRole('button', { name: /lien/i }).first().click();
+    await page.getByText(/on te l'a renvoyée/).waitFor();
+    expect(emails.slice(before).some((e) => e.to === 'bob@example.test' && e.kind === 'invite' && e.redirect.endsWith('/invitation')), 'invite re-sent');
+    await page.getByLabel('Email').fill('stranger@example.test');
+    await page.getByRole('button', { name: /lien/i }).first().click();
+    await page.getByText("Cet email n'a pas d'invitation", { exact: false }).waitFor();
+  });
+  await step('Invitee opens the link: welcome, creates a separate family', async () => {
     await page.goto(linkFor('bob@example.test', 'invite', BASE + '/invitation'));
     await page.getByRole('heading', { name: 'Bienvenue !' }).waitFor();
     await page.getByLabel('Ton prénom').fill('Bob');

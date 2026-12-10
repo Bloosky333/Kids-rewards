@@ -5,6 +5,12 @@
 //   resend         { invite_id, redirect_to }
 //   delete_family  { family_id }
 //
+// One action needs no session (the login page calls it with the public key):
+//   login_link     { email, redirect_to }  -> { ok, data: { sent } }
+// Supabase won't send a magic link to an invited account that has not opened its invite yet
+// (and sign-ups are off), so for an address with a pending, unexpired invite this sends the
+// invitation email again. Any other address: sent = false, nothing happens.
+//
 // Every permission check (PIN, super admin, own family…) happens in the database functions,
 // which run with the CALLER's session. This function only does what needs the service role:
 // sending the invite email and deleting accounts.
@@ -33,6 +39,51 @@ Deno.serve(async (req) => {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
   const publicKey = req.headers.get('apikey') ?? Deno.env.get('SUPABASE_ANON_KEY')!
   const authorization = req.headers.get('Authorization') ?? ''
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
+
+  let body: Record<string, any>
+  try {
+    body = await req.json()
+  } catch {
+    return fail('invalid_input')
+  }
+
+  // Invite email while the account is unconfirmed (Supabase re-sends the invitation to an invited,
+  // unconfirmed user), else a sign-in link (the account is confirmed: inviteUserByEmail says email_exists).
+  const sendEmail = async (email: string, redirectTo: string | undefined) => {
+    const options = redirectTo && /^https?:\/\//.test(redirectTo) ? redirectTo : undefined
+    let { error } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: options })
+    if (error && (error.code === 'email_exists' || error.status === 422)) {
+      ;({ error } = await createClient(url, publicKey, { auth: { persistSession: false } }).auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: false, emailRedirectTo: options },
+      }))
+    }
+    if (error) console.error('[email]', email, error)
+    return error ? { email_sent: false, email_error: error.status === 429 ? 'rate_limited' : error.message } : { email_sent: true }
+  }
+
+  if (body.action === 'login_link') {
+    const email = String(body.email ?? '').trim().toLowerCase()
+    if (!email || email.length > 320) return fail('invalid_input')
+    const { data, error } = await admin
+      .schema('kids_rewards')
+      .from('invites')
+      .select('id')
+      .eq('email', email)
+      .eq('status', 'pending')
+      .gt('expires_at', new Date().toISOString())
+      .limit(1)
+    if (error) {
+      console.error('[login_link]', error)
+      return fail('network')
+    }
+    if (!data?.length) return reply({ ok: true, data: { sent: false } })
+    const sent = await sendEmail(email, body.redirect_to)
+    if (!sent.email_sent) return fail(sent.email_error === 'rate_limited' ? 'rate_limited' : 'network')
+    return reply({ ok: true, data: { sent: true } })
+  }
+
   if (!authorization.startsWith('Bearer ')) return fail('not_allowed', {}, 401)
 
   // Client acting as the caller: RLS and the database permission checks apply.
@@ -44,15 +95,6 @@ Deno.serve(async (req) => {
   const { data: who, error: whoError } = await asCaller.auth.getUser(authorization.slice(7))
   if (whoError || !who?.user) return fail('not_allowed', {}, 401)
 
-  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
-
-  let body: Record<string, any>
-  try {
-    body = await req.json()
-  } catch {
-    return fail('invalid_input')
-  }
-
   const rpc = async (fn: string, args: Record<string, unknown>): Promise<RpcResult> => {
     const { data, error } = await asCaller.rpc(fn, args)
     if (error) {
@@ -60,20 +102,6 @@ Deno.serve(async (req) => {
       return { ok: false, error: 'network' }
     }
     return data as RpcResult
-  }
-
-  // A new address gets Supabase's "Invite user" email. An address that already has an account
-  // (e.g. its first link expired) gets a sign-in link instead: the app then shows the welcome screen.
-  const sendEmail = async (email: string, userExists: boolean, redirectTo: string | undefined) => {
-    const options = redirectTo && /^https?:\/\//.test(redirectTo) ? redirectTo : undefined
-    const { error } = userExists
-      ? await createClient(url, publicKey, { auth: { persistSession: false } }).auth.signInWithOtp({
-          email,
-          options: { shouldCreateUser: false, emailRedirectTo: options },
-        })
-      : await admin.auth.admin.inviteUserByEmail(email, { redirectTo: options })
-    if (error) console.error('[email]', email, error)
-    return error ? { email_sent: false, email_error: error.status === 429 ? 'rate_limited' : error.message } : { email_sent: true }
   }
 
   switch (body.action) {
@@ -84,7 +112,7 @@ Deno.serve(async (req) => {
           ? await rpc('create_invite', { p_pin: body.pin, p_email: body.email, p_kind: body.kind })
           : await rpc('resend_invite', { p_pin: body.pin, p_id: body.invite_id })
       if (!r.ok) return reply(r)
-      const sent = await sendEmail(r.data.email, r.data.user_exists, body.redirect_to)
+      const sent = await sendEmail(r.data.email, body.redirect_to)
       return reply({ ok: true, data: { ...r.data, ...sent } })
     }
 

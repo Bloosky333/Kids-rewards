@@ -195,6 +195,11 @@ export const adminSetFamilyStatus = (pin: string, familyId: string, status: 'act
   rpc<null>('admin_set_family_status', { p_pin: pin, p_family: familyId, p_status: status })
 
 /** Calls the Edge Function that holds the service role (sends invite emails, deletes accounts). */
+/** Login page, magic link refused: re-sends the invitation if this email has a pending invite. */
+export async function requestInviteLink(email: string): Promise<RpcResult<{ sent: boolean }>> {
+  return accounts<{ sent: boolean }>({ action: 'login_link', email, redirect_to: appUrl('/invitation') })
+}
+
 async function accounts<T>(body: Record<string, unknown>): Promise<RpcResult<T>> {
   const { data, error } = await supabase.functions.invoke('kids-rewards-accounts', { body })
   if (error) {
@@ -262,6 +267,8 @@ export function errorMessage(r: { error: RpcError; retry_after?: number; count?:
       return 'Impossible sur ta propre famille'
     case 'invalid_timezone':
       return 'Fuseau horaire inconnu'
+    case 'rate_limited':
+      return "Trop d'emails envoyés. Réessaie dans un moment."
     case 'network':
     default:
       return 'Oups, problème de connexion. Réessaie !'

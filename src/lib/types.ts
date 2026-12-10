@@ -193,6 +193,7 @@ export type RpcError =
   | 'reauth_needed'
   | 'own_family'
   | 'invalid_timezone'
+  | 'rate_limited'
   | 'network'
 
 export type RpcResult<T> =
