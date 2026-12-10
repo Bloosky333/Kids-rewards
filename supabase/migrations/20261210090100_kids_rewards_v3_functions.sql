@@ -434,6 +434,9 @@ end $$;
 
 -- ======================= ownership: business functions run under RLS =======================
 
+-- ALTER OWNER needs the new owner to have CREATE on the schema (postgres is not a superuser on
+-- Supabase). Granted only for the handover, revoked right after.
+grant create on schema kids_rewards to kids_rewards_api;
 do $$
 declare r record;
 begin
@@ -453,6 +456,7 @@ begin
     execute format('alter function %s owner to kids_rewards_api', r.fn);
   end loop;
 end $$;
+revoke create on schema kids_rewards from kids_rewards_api;
 
 -- ======================= grants =======================
 
