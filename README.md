@@ -44,7 +44,7 @@ Once the v3 migrations are applied, the old app (no sign-in) stops working, and 
 | A friend (new family) | Parent mode → 🛡️ Admin → *Inviter une nouvelle famille* (super admin only) | Their own empty family, with starter categories, missions and rewards |
 | A co-parent (partner, grandparent) | Parent mode → 👨‍👩‍👧 Famille → *Inviter un parent* (any parent) | Access to the same family, with the same rights |
 
-Invites are valid **7 days** and can be resent or cancelled. Supabase's sign-in link inside the email itself expires sooner (24 h by default): after that, the invitee just enters their email on the login screen and taps *Recevoir un lien*. The app recognises the pending invite and shows the welcome screen.
+Invites are valid **7 days** and can be resent or cancelled. The link inside the email expires much sooner: after Supabase's **Email OTP Expiration** (Authentication → Sign In / Providers → Email; this project uses 1 h, the maximum is 24 h, so set it to `86400`). After that, the invitee enters their email on the login screen and taps *Recevoir un lien*: while the invite is pending, the app sends the invitation email again (or, from the Famille/Admin page, tap *Renvoyer*).
 
 ⚠️ **Emails** use Supabase's built-in sender, which allows only a few emails per hour for the whole project and may land in spam. If invites or links stop arriving, set up custom SMTP (Resend, Brevo…) in **Authentication → Emails → SMTP Settings**. No code change is needed. Password sign-in sends no email.
 

@@ -9,7 +9,7 @@ function linkError(): string | null {
   const code = params.get('error_code')
   if (!code) return null
   return code === 'otp_expired'
-    ? 'Ce lien a expiré ou a déjà servi. Demande un nouveau lien ci-dessous.'
+    ? "Ce lien a expiré ou a déjà servi (un lien email ne marche qu'un temps limité). Tape ton email ci-dessous et touche « Recevoir un lien de connexion » : on t'en envoie un nouveau, même pour une invitation."
     : authErrorMessage({ code, message: params.get('error_description') ?? undefined, status: 400 })
 }
 
