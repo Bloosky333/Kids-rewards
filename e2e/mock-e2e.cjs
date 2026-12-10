@@ -1,5 +1,7 @@
-// End-to-end UI test against an in-memory mock of the kids_rewards Supabase API (v2).
-// The mock mirrors the SQL rules tested in supabase/tests/v2_test.sql.
+// End-to-end UI test against an in-memory mock of the kids_rewards Supabase API (v2 + v3 accounts).
+// The mock mirrors the SQL rules tested in supabase/tests/v2_test.sql and v3_test.sql. It also fakes
+// Supabase Auth (password, email link, invite link) and the kids-rewards-accounts Edge Function.
+// Each family has its own in-memory data; `db` points to the family of the account making the request.
 // Usage: npm run build && npx vite preview --port 4173   (then, in another shell)
 //        node e2e/mock-e2e.cjs <screenshot-dir>          (needs Playwright + Chromium)
 const { chromium } = require('playwright');
@@ -17,7 +19,7 @@ const SLOT_ORDER = ['morning', 'noon', 'afternoon', 'evening', 'anytime'];
 const slotFor = (slot, t) => { if (!t) return slot; const [h, mm] = t.split(':').map(Number); const v = h * 60 + mm; return v < 720 ? 'morning' : v < 840 ? 'noon' : v < 1080 ? 'afternoon' : 'evening'; };
 
 // ---------- mock DB ----------
-const db = { categories: [], tasks: [], rewards: [], kids: [], planned: [], completions: [], pin: null, fails: 0, lockedUntil: 0 };
+let db = { categories: [], tasks: [], rewards: [], kids: [], planned: [], completions: [], pin: null, fails: 0, lockedUntil: 0 };
 const cat = (kind, name, emoji, color, sort) => { const c = { id: uid(), kind, name, emoji, color, sort_order: sort }; db.categories.push(c); return c; };
 const maison = cat('task', 'Maison', '🏠', 'blue', 0), ecole = cat('task', 'École', '🎒', 'yellow', 1);
 cat('task', 'Hygiène', '🧼', 'mint', 2);
@@ -181,11 +183,137 @@ const rpc = {
   }),
 };
 
+
+// ---------- v3: accounts, families, invites ----------
+const famA = { id: uid(), name: 'Notre famille', timezone: 'Europe/Brussels', status: 'active', data: db, created_at: new Date().toISOString() };
+const families = [famA];
+const users = [];
+const addUser = (email, extra = {}) => { const u = { id: uid(), email, password: null, family: null, first_name: null, super_admin: false, authAt: 0, ...extra }; users.push(u); return u; };
+const owner = addUser('owner@example.test', { password: 'secret-owner', family: famA, first_name: 'Tianwei', super_admin: true });
+const invites = [];
+let me = null; // account of the current request
+function newFamilyData() {
+  const d = { categories: [], tasks: [], rewards: [], kids: [], planned: [], completions: [], pin: null, fails: 0, lockedUntil: 0 };
+  const c = { id: uid(), kind: 'task', name: 'Maison', emoji: '🏠', color: 'blue', sort_order: 0 }, r = { id: uid(), kind: 'reward', name: 'Friandise', emoji: '🍭', color: 'peach', sort_order: 0 };
+  d.categories.push(c, r);
+  d.tasks.push({ id: uid(), name: 'Faire son lit', emoji: '🛏️', points: 2, category_id: c.id, active: true, description: null, team_points: null, kind: 'planned', assign_all: true, kid_ids: [], days: [1, 2, 3, 4, 5, 6, 7], slot: 'morning', at_time: null, needs_approval: false, archived_at: null });
+  d.rewards.push({ id: uid(), name: 'Une glace', emoji: '🍦', cost: 15, category_id: r.id, active: true });
+  return d;
+}
+const famOf = (u) => (u && u.family && u.family.status === 'active' ? u.family : null);
+const pendingInvite = (email) => invites.filter((i) => i.email === email && i.status === 'pending').at(-1);
+function myStatus() {
+  const u = me; const f = u.family; const inv = f ? null : pendingInvite(u.email);
+  const state = f ? (f.status === 'active' ? 'ok' : 'disabled') : !inv ? 'no_family' : new Date(inv.expires_at) < new Date() ? 'invite_expired' : 'invited';
+  return { state, user: { id: u.id, email: u.email, first_name: u.first_name }, family: f ? { id: f.id, name: f.name, timezone: f.timezone } : null,
+    super_admin: u.super_admin, invite: inv ? { kind: inv.kind, expires_at: inv.expires_at, family_name: inv.family ? inv.family.name : null } : null };
+}
+const inviteOut = (i) => ({ id: i.id, email: i.email, kind: i.kind, expires_at: i.expires_at, user_exists: users.some((u) => u.email === i.email) });
+function createInvite({ p_pin, p_email, p_kind }) {
+  const s = check(p_pin); if (s !== 'ok') return authFail(s);
+  const email = (p_email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail('invalid_email');
+  if (p_kind === 'new_family' && !me.super_admin) return fail('not_allowed');
+  if (users.some((u) => u.email === email && u.family)) return fail('already_member');
+  const fam = p_kind === 'join_family' ? me.family : null;
+  const old = pendingInvite(email);
+  if (old && old.kind === p_kind && old.family === fam) { old.expires_at = new Date(Date.now() + 7 * 864e5).toISOString(); return ok(inviteOut(old)); }
+  if (old && !me.super_admin) return fail('already_invited');
+  if (old) old.status = 'revoked';
+  const i = { id: uid(), email, kind: p_kind, family: fam, by: me, status: 'pending', created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 7 * 864e5).toISOString() };
+  invites.push(i); return ok(inviteOut(i));
+}
+const canManage = (i) => me.super_admin || (i.kind === 'join_family' && i.family === me.family);
+Object.assign(rpc, {
+  my_status: () => myStatus(),
+  accept_invite: ({ p_first_name, p_family_name }) => {
+    if (me.family) return fail('already_member');
+    const inv = pendingInvite(me.email); if (!inv) return fail('no_invite');
+    if (new Date(inv.expires_at) < new Date()) return fail('invite_expired');
+    if (!(p_first_name || '').trim()) return fail('invalid_input');
+    let f = inv.family;
+    if (inv.kind === 'new_family') { f = { id: uid(), name: (p_family_name || '').trim() || `Famille de ${p_first_name.trim()}`, timezone: 'Europe/Brussels', status: 'active', data: newFamilyData(), created_at: new Date().toISOString() }; families.push(f); inv.family = f; }
+    me.family = f; me.first_name = p_first_name.trim(); inv.status = 'accepted'; db = f.data;
+    return ok(myStatus());
+  },
+  reset_pin: () => { if (!famOf(me)) return fail('no_family'); if (Date.now() - me.authAt > 5 * 60000) return fail('reauth_needed'); db.pin = null; db.fails = 0; db.lockedUntil = 0; return ok(); },
+  family_overview: withPin(() => ok({ name: me.family.name, timezone: me.family.timezone,
+    parents: users.filter((u) => u.family === me.family).map((u) => ({ user_id: u.id, first_name: u.first_name, email: u.email, is_me: u === me })),
+    invites: invites.filter((i) => i.family === me.family && i.kind === 'join_family' && i.status === 'pending').map((i) => ({ id: i.id, email: i.email, created_at: i.created_at, expires_at: i.expires_at, expired: false })) })),
+  update_family: withPin(({ p_name, p_timezone }) => { if (!p_name?.trim()) return fail('invalid_input'); Object.assign(me.family, { name: p_name.trim(), timezone: p_timezone }); return ok(); }),
+  update_my_name: withPin(({ p_first_name }) => { me.first_name = p_first_name.trim(); return ok(); }),
+  revoke_invite: withPin(({ p_id }) => { const i = invites.find((x) => x.id === p_id && x.status === 'pending'); if (!i || !canManage(i)) return fail('not_found'); i.status = 'revoked'; return ok(); }),
+  admin_overview: withPin(() => !me.super_admin ? fail('not_allowed') : ok({
+    families: families.map((f) => ({ id: f.id, name: f.name, status: f.status, created_at: f.created_at, is_mine: f === me.family, kid_count: f.data.kids.filter((k) => k.active).length,
+      last_activity: f.created_at, parents: users.filter((u) => u.family === f).map((u) => ({ first_name: u.first_name, email: u.email })) })),
+    invites: [...invites].reverse().map((i) => ({ id: i.id, email: i.email, kind: i.kind, status: i.status === 'pending' && new Date(i.expires_at) < new Date() ? 'expired' : i.status,
+      family_name: i.family ? i.family.name : null, invited_by: i.by ? i.by.first_name : null, created_at: i.created_at, expires_at: i.expires_at, accepted_at: null })) })),
+  admin_set_family_status: withPin(({ p_family, p_status }) => { if (!me.super_admin) return fail('not_allowed'); const f = families.find((x) => x.id === p_family); if (!f) return fail('not_found'); if (f === me.family) return fail('own_family'); f.status = p_status; return ok(); }),
+});
+const emails = []; // "sent" emails: { to, kind }
+function accountsFn(body) {
+  if (body.action === 'invite' || body.action === 'resend') {
+    let r;
+    if (body.action === 'invite') r = createInvite({ p_pin: body.pin, p_email: body.email, p_kind: body.kind });
+    else { const s = check(body.pin); if (s !== 'ok') return authFail(s); const i = invites.find((x) => x.id === body.invite_id && x.status === 'pending'); if (!i || !canManage(i)) return fail('not_found'); i.expires_at = new Date(Date.now() + 7 * 864e5).toISOString(); r = ok(inviteOut(i)); }
+    if (!r.ok) return r;
+    if (!users.some((u) => u.email === r.data.email)) addUser(r.data.email); // Supabase creates the account when inviting
+    emails.push({ to: r.data.email, kind: r.data.user_exists ? 'magiclink' : 'invite', redirect: body.redirect_to });
+    return ok({ ...r.data, email_sent: true });
+  }
+  if (body.action === 'delete_family') {
+    const s = check(body.pin); if (s !== 'ok') return authFail(s); if (!me.super_admin) return fail('not_allowed');
+    const f = families.find((x) => x.id === body.family_id); if (!f) return fail('not_found'); if (f === me.family) return fail('own_family');
+    families.splice(families.indexOf(f), 1); const gone = users.filter((u) => u.family === f); gone.forEach((u) => users.splice(users.indexOf(u), 1));
+    return ok({ accounts: gone.length, deleted_accounts: gone.length });
+  }
+  return fail('invalid_input');
+}
+
+// ---------- fake Supabase Auth ----------
+const authUser = (u) => ({ id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' }, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' });
+const sessionFor = (u) => ({ access_token: 'tok-' + u.id, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'ref-' + u.id, user: authUser(u) });
+const tokenUser = (req) => { const m = (req.headers()['authorization'] || '').match(/^Bearer tok-(.+)$/); return m ? users.find((u) => u.id === m[1]) || null : null; };
+/** The URL an email link would open (implicit flow: tokens in the hash). */
+const linkFor = (email, type, redirect = BASE + '/') => { const u = users.find((x) => x.email === email); u.authAt = Date.now(); const s = sessionFor(u);
+  return `${redirect}#access_token=${s.access_token}&refresh_token=${s.refresh_token}&expires_in=3600&expires_at=${s.expires_at}&token_type=bearer&type=${type}`; };
+const json = (r, status, body) => r.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: body === undefined ? '' : JSON.stringify(body) });
+async function authRoute(r) {
+  if (offline) return r.abort();
+  const req = r.request(); const url = new URL(req.url()); const p = url.pathname.replace(/^.*\/auth\/v1/, '');
+  if (req.method() === 'OPTIONS') return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+  const body = req.postDataJSON() || {};
+  if (p === '/token' && url.searchParams.get('grant_type') === 'password') {
+    const u = users.find((x) => x.email === (body.email || '').toLowerCase());
+    if (!u || !u.password || u.password !== body.password) return json(r, 400, { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
+    u.authAt = Date.now(); return json(r, 200, sessionFor(u));
+  }
+  if (p === '/token') { const u = users.find((x) => 'ref-' + x.id === body.refresh_token); return u ? json(r, 200, sessionFor(u)) : json(r, 400, { error_code: 'refresh_token_not_found' }); }
+  if (p === '/otp') { const u = users.find((x) => x.email === (body.email || '').toLowerCase()); if (!u) return json(r, 422, { code: 'otp_disabled', error_code: 'otp_disabled', msg: 'Signups not allowed for otp' }); emails.push({ to: u.email, kind: 'magiclink' }); return json(r, 200, {}); }
+  if (p === '/recover') { emails.push({ to: body.email, kind: 'recovery' }); return json(r, 200, {}); }
+  if (p === '/logout') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
+  if (p === '/user') { const u = tokenUser(req); if (!u) return json(r, 401, { code: 'bad_jwt' }); if (req.method() === 'PUT' && body.password) u.password = body.password; return json(r, 200, authUser(u)); }
+  return json(r, 404, { msg: 'mock: unknown auth route ' + p });
+}
+async function functionsRoute(r) {
+  if (offline) return r.abort();
+  const req = r.request();
+  if (req.method() === 'OPTIONS') return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+  me = tokenUser(req); if (!me) return json(r, 401, { ok: false, error: 'not_allowed' });
+  db = famOf(me) ? me.family.data : newFamilyData();
+  return json(r, 200, accountsFn(req.postDataJSON() || {}));
+}
+
 let offline = false;
 async function route(r) {
   if (offline) return r.abort();
   const req = r.request();
   const url = new URL(req.url());
+  if (req.method() === 'OPTIONS') return r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+  // Signed out (anon): no access at all since v3. Otherwise act as the caller's family.
+  me = tokenUser(req);
+  if (!me) return json(r, 401, { code: '42501', message: 'permission denied' });
+  db = famOf(me) ? me.family.data : newFamilyData();
   const m = url.pathname.match(/\/rest\/v1\/(rpc\/)?(\w+)/);
   let body;
   if (m[1]) {
@@ -194,7 +322,7 @@ async function route(r) {
   } else if (m[2] === 'kids') body = activeKids();
   else if (m[2] === 'categories') body = db.categories;
   else body = db[m[2]].filter((x) => x.active);
-  return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  return json(r, 200, body);
 }
 
 const errors = [];
@@ -207,6 +335,8 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
   await ctx.route('**/rest/v1/**', route);
+  await ctx.route('**/auth/v1/**', authRoute);
+  await ctx.route('**/functions/v1/**', functionsRoute);
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
@@ -231,8 +361,34 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     if (await page.locator('.pinpad').count()) { await typePin('1234'); await page.locator('.parent').waitFor(); }
   };
 
-  await step('Empty board invites to add kids', async () => {
+  const signOutUi = async () => {
+    await gotoParent('/parent/famille');
+    await page.getByRole('button', { name: /Se déconnecter/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Se déconnecter' }).click();
+    await page.getByRole('heading', { name: 'Missions & Boutique' }).waitFor();
+  };
+
+  await step('Signed out: the app shows the login screen (invite only)', async () => {
     await page.goto(BASE + '/');
+    await page.getByRole('heading', { name: 'Missions & Boutique' }).waitFor();
+    expect(page.url().endsWith('/connexion'), 'redirected to /connexion: ' + page.url());
+    await page.getByLabel('Email').fill('stranger@example.test');
+    await page.getByRole('button', { name: /Recevoir un lien/ }).click();
+    await page.getByText("Cet email n'a pas d'invitation").waitFor();
+    await page.waitForTimeout(300); await shot('00-login');
+  });
+  await step('Login: wrong password, then right password', async () => {
+    await page.getByLabel('Email').fill('owner@example.test');
+    await page.getByLabel('Mot de passe').fill('nope');
+    await page.getByRole('button', { name: 'Se connecter' }).click();
+    await page.getByText('Email ou mot de passe incorrect').waitFor();
+    await page.getByLabel('Mot de passe').fill('secret-owner');
+    await page.getByRole('button', { name: 'Se connecter' }).click();
+    await page.getByText('Ajoute tes enfants').waitFor();
+    expect(!page.url().includes('/connexion'), 'left the login page');
+  });
+  await step('Session survives a reload', async () => {
+    await page.reload();
     await page.getByText('Ajoute tes enfants').waitFor();
   });
   await step('PIN setup, then add two kids in Enfants', async () => {
@@ -413,7 +569,7 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     await page.getByText(/contient \d+ élément/).waitFor();
   });
   await step('Regression: change PIN, then wrong PIN lockout', async () => {
-    await page.getByRole('link', { name: /Réglages/ }).click();
+    await page.getByRole('link', { name: /Famille/ }).click();
     await page.getByRole('button', { name: 'Changer le code parent' }).click();
     await typePin('5678'); await page.getByText('Confirme le nouveau code').waitFor(); await typePin('5678');
     await until(() => db.pin === '5678', 'pin changed');
@@ -448,6 +604,112 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     await page.reload();
     await col('Léa').waitFor();
     offline = false;
+  });
+
+  // ---------- v3: families & invitations ----------
+  await step('Famille tab: rename family, invite a co-parent', async () => {
+    await gotoParent('/parent/famille');
+    await page.locator('.row', { hasText: 'owner@example.test' }).getByText('toi').waitFor();
+    await page.getByLabel('Nom de la famille').fill('Les Wang');
+    await page.getByLabel('Fuseau horaire').selectOption('Europe/Paris');
+    await page.getByRole('button', { name: 'Enregistrer' }).first().click();
+    await until(() => famA.name === 'Les Wang' && famA.timezone === 'Europe/Paris', 'family settings saved');
+    await page.getByText('🔓 Mode parent · Les Wang').waitFor();
+    await page.getByRole('textbox', { name: /Inviter un parent/ }).fill('Carla@Example.test');
+    await page.getByRole('button', { name: /Inviter/ }).last().click();
+    await page.getByText(/Invitation envoyée/).waitFor();
+    await page.locator('.row', { hasText: 'carla@example.test' }).getByText(/Invitée/).waitFor();
+    expect(invites.some((i) => i.email === 'carla@example.test' && i.kind === 'join_family' && i.family === famA), 'join invite stored');
+    expect(emails.some((e) => e.to === 'carla@example.test' && e.kind === 'invite' && e.redirect.endsWith('/invitation')), 'invite email sent');
+    await page.waitForTimeout(400); await shot('20-famille');
+  });
+  await step('Admin: invite a new family, list families and invites', async () => {
+    await page.getByRole('link', { name: /Admin/ }).click();
+    await page.getByRole('heading', { name: /Administration/ }).waitFor();
+    await page.locator('.row', { hasText: 'Les Wang' }).getByText('ta famille').waitFor();
+    expect(await page.locator('.row', { hasText: 'Les Wang' }).getByRole('button', { name: /Supprimer/ }).count() === 0, 'own family cannot be deleted');
+    await page.getByRole('textbox', { name: 'Inviter une nouvelle famille' }).fill('bob@example.test');
+    await page.getByRole('button', { name: /Inviter/ }).click();
+    await page.getByText(/Invitation envoyée/).waitFor();
+    await page.locator('.row', { hasText: 'bob@example.test' }).getByText('Nouvelle famille').waitFor();
+    await page.waitForTimeout(400); await shot('21-admin');
+  });
+  await step('Invitee opens the link: welcome, creates a separate family', async () => {
+    await signOutUi();
+    await page.goto(linkFor('bob@example.test', 'invite', BASE + '/invitation'));
+    await page.getByRole('heading', { name: 'Bienvenue !' }).waitFor();
+    await page.getByLabel('Ton prénom').fill('Bob');
+    await page.getByLabel(/Nom de ta famille/).fill('Les Bob');
+    await page.getByLabel(/Mot de passe/).fill('bob-password');
+    await page.waitForTimeout(300); await shot('22-welcome');
+    await page.getByRole('button', { name: /Créer ma famille/ }).click();
+    await page.getByText('Ajoute tes enfants').waitFor();
+    const bob = users.find((u) => u.email === 'bob@example.test');
+    expect(bob.family && bob.family !== famA && bob.family.name === 'Les Bob' && bob.password === 'bob-password', 'Bob has his own family');
+    expect(!page.url().includes('/invitation') && !page.url().includes('#'), 'clean URL after the link: ' + page.url());
+    expect(await page.locator('.kidcol').count() === 0, 'Bob does not see Léa and Tom');
+  });
+  await step('New family: choose PIN, sees its own starter catalog', async () => {
+    await page.goto(BASE + '/parent/missions');
+    await page.getByText('Choisis ton code parent').waitFor();
+    await typePin('2468'); await typePin('2468');
+    await page.getByText('🔓 Mode parent · Les Bob').waitFor();
+    await page.locator('.row', { hasText: 'Faire son lit' }).waitFor();
+    expect(await page.getByText('Ranger le salon').count() === 0, 'no missions from family A');
+    expect(await page.getByRole('link', { name: /Admin/ }).count() === 0, 'no admin tab for Bob');
+    const bob = users.find((u) => u.email === 'bob@example.test');
+    expect(bob.family.data.pin === '2468' && famA.data.pin === '1234', 'PINs are per family');
+  });
+  await step('Forgotten PIN: sign in again with the password, then choose a new one', async () => {
+    await page.goto(BASE + '/parent');
+    await page.getByText('Tape le code parent').waitFor();
+    await page.getByRole('button', { name: 'Code oublié ?' }).click();
+    const bob = users.find((u) => u.email === 'bob@example.test'); bob.authAt = 0;
+    await page.getByRole('button', { name: /moins de 5 minutes/ }).click();
+    await page.getByText(/Reconnecte-toi d/).waitFor();
+    await page.getByLabel('Ton mot de passe').fill('bob-password');
+    await page.getByRole('button', { name: /Valider et choisir/ }).click();
+    await page.getByText('Choisis ton code parent').waitFor();
+    await typePin('1357'); await typePin('1357');
+    await page.locator('.parent').waitFor();
+    expect(bob.family.data.pin === '1357', 'new PIN stored');
+  });
+  await step('Disabled family sees a blocking screen', async () => {
+    const bob = users.find((u) => u.email === 'bob@example.test');
+    bob.family.status = 'disabled';
+    await page.goto(BASE + '/');
+    await page.getByText('Cette famille est désactivée.').waitFor();
+    await page.waitForTimeout(300); await shot('23-disabled');
+    bob.family.status = 'active';
+    await page.getByRole('button', { name: 'Se déconnecter' }).click();
+    await page.getByRole('heading', { name: 'Missions & Boutique' }).waitFor();
+  });
+  await step('Co-parent joins family A through a magic link and shares its data', async () => {
+    await page.goto(linkFor('carla@example.test', 'magiclink'));
+    await page.getByText(/Tu rejoins la famille/).waitFor();
+    await page.getByText('Les Wang').waitFor();
+    await page.getByLabel('Ton prénom').fill('Carla');
+    await page.getByRole('button', { name: /Rejoindre la famille/ }).click();
+    await col('Léa').waitFor();
+    await gotoParent('/parent/famille');
+    await page.locator('.row', { hasText: 'carla@example.test' }).getByText('toi').waitFor();
+    expect(await page.getByRole('link', { name: /Admin/ }).count() === 0, 'co-parent is not super admin');
+  });
+  await step('Super admin deletes a family (type its name to confirm)', async () => {
+    await page.evaluate(() => localStorage.removeItem('kids-rewards-auth'));
+    await page.goto(BASE + '/connexion');
+    await page.getByLabel('Email').fill('owner@example.test');
+    await page.getByLabel('Mot de passe').fill('secret-owner');
+    await page.getByRole('button', { name: 'Se connecter' }).click();
+    await col('Léa').waitFor();
+    await gotoParent('/parent/admin');
+    await page.getByRole('button', { name: 'Supprimer Les Bob' }).click();
+    const del = page.getByRole('dialog').getByRole('button', { name: 'Supprimer définitivement' });
+    expect(await del.isDisabled(), 'delete disabled until the name is typed');
+    await page.getByRole('dialog').getByRole('textbox').fill('Les Bob');
+    await del.click();
+    await page.getByText('Famille supprimée').waitFor();
+    expect(!families.some((f) => f.name === 'Les Bob') && !users.some((u) => u.email === 'bob@example.test'), 'family and accounts deleted');
   });
 
   await browser.close();

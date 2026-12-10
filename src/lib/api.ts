@@ -1,5 +1,5 @@
-import { supabase } from './supabase'
-import type { Board, Category, CategoryKind, Kid, PendingCompletion, Reward, RpcError, RpcResult, Slot, Task, TaskKind, WeekDay, Weekday } from './types'
+import { appUrl, supabase } from './supabase'
+import type { AdminOverview, Board, Category, CategoryKind, FamilyOverview, InviteKind, InviteSent, Kid, MyStatus, PendingCompletion, Reward, RpcError, RpcResult, Slot, Task, TaskKind, WeekDay, Weekday } from './types'
 
 // ---------- public reads (RLS hides inactive items) ----------
 
@@ -172,6 +172,44 @@ export const addPlannedItems = (pin: string, taskId: string, kidIds: string[], d
   rpc<null>('add_planned_items', { p_pin: pin, p_task: taskId, p_kid_ids: kidIds, p_date: date, p_slot: slot, p_at_time: atTime })
 export const removePlannedItem = (pin: string, id: string) => rpc<null>('remove_planned_item', { p_pin: pin, p_id: id })
 
+// ---------- accounts & families (v3) ----------
+
+export async function fetchMyStatus(): Promise<MyStatus> {
+  const { data, error } = await supabase.rpc('my_status')
+  if (error) throw error
+  return data as MyStatus
+}
+export const acceptInvite = (firstName: string, familyName: string | null) =>
+  rpc<MyStatus>('accept_invite', { p_first_name: firstName, p_family_name: familyName })
+/** Forgotten PIN: works only right after signing in again (password or email link). */
+export const resetPin = () => rpc<null>('reset_pin')
+
+export const familyOverview = (pin: string) => rpc<FamilyOverview>('family_overview', { p_pin: pin })
+export const updateFamily = (pin: string, name: string, timezone: string) =>
+  rpc<null>('update_family', { p_pin: pin, p_name: name, p_timezone: timezone })
+export const updateMyName = (pin: string, firstName: string) => rpc<null>('update_my_name', { p_pin: pin, p_first_name: firstName })
+export const revokeInvite = (pin: string, id: string) => rpc<null>('revoke_invite', { p_pin: pin, p_id: id })
+
+export const adminOverview = (pin: string) => rpc<AdminOverview>('admin_overview', { p_pin: pin })
+export const adminSetFamilyStatus = (pin: string, familyId: string, status: 'active' | 'disabled') =>
+  rpc<null>('admin_set_family_status', { p_pin: pin, p_family: familyId, p_status: status })
+
+/** Calls the Edge Function that holds the service role (sends invite emails, deletes accounts). */
+async function accounts<T>(body: Record<string, unknown>): Promise<RpcResult<T>> {
+  const { data, error } = await supabase.functions.invoke('kids-rewards-accounts', { body })
+  if (error) {
+    console.error('[accounts]', error)
+    return { ok: false, error: 'network' }
+  }
+  return data as RpcResult<T>
+}
+export const sendInvite = (pin: string, email: string, kind: InviteKind) =>
+  accounts<InviteSent>({ action: 'invite', pin, email, kind, redirect_to: appUrl('/invitation') })
+export const resendInvite = (pin: string, inviteId: string) =>
+  accounts<InviteSent>({ action: 'resend', pin, invite_id: inviteId, redirect_to: appUrl('/invitation') })
+export const deleteFamily = (pin: string, familyId: string) =>
+  accounts<{ accounts: number; deleted_accounts: number }>({ action: 'delete_family', pin, family_id: familyId })
+
 // ---------- French error messages ----------
 
 export function errorMessage(r: { error: RpcError; retry_after?: number; count?: number }): string {
@@ -202,6 +240,28 @@ export function errorMessage(r: { error: RpcError; retry_after?: number; count?:
       return 'Déjà fait aujourd’hui ✅'
     case 'approved_by_parent':
       return 'Déjà validé par un parent 🔒'
+    case 'no_family':
+      return "Ton compte n'est plus lié à une famille"
+    case 'not_allowed':
+      return "Tu n'as pas le droit de faire ça"
+    case 'invalid_email':
+      return 'Adresse email invalide'
+    case 'already_member':
+      return 'Cette personne a déjà une famille'
+    case 'already_invited':
+      return 'Cette personne a déjà une invitation en cours'
+    case 'no_invite':
+      return "Aucune invitation pour cet email"
+    case 'invite_expired':
+      return "Cette invitation n'est plus valable. Demande-en une nouvelle."
+    case 'invalid_invite':
+      return "Cette invitation n'est plus valable"
+    case 'reauth_needed':
+      return 'Reconnecte-toi d’abord (mot de passe ou lien email)'
+    case 'own_family':
+      return 'Impossible sur ta propre famille'
+    case 'invalid_timezone':
+      return 'Fuseau horaire inconnu'
     case 'network':
     default:
       return 'Oups, problème de connexion. Réessaie !'
@@ -209,4 +269,4 @@ export function errorMessage(r: { error: RpcError; retry_after?: number; count?:
 }
 
 /** Errors that mean the in-memory PIN is no longer valid → lock parent mode. */
-export const isAuthError = (e: RpcError) => e === 'invalid_pin' || e === 'locked' || e === 'not_set'
+export const isAuthError = (e: RpcError) => e === 'invalid_pin' || e === 'locked' || e === 'not_set' || e === 'no_family'

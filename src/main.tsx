@@ -32,7 +32,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       persistOptions={{
         persister,
         maxAge: 1000 * 60 * 60 * 24 * 7,
-        buster: 'v1',
+        buster: 'v3',
         dehydrateOptions: { shouldDehydrateQuery: (q) => q.queryKey[0] === 'public' && q.state.status === 'success' },
       }}
     >

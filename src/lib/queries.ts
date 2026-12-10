@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { fetchBoard, fetchCategories, fetchKids, fetchPendingCount, fetchRewards } from './api'
+import { fetchBoard, fetchCategories, fetchKids, fetchMyStatus, fetchPendingCount, fetchRewards } from './api'
 
 export const qk = {
   categories: ['public', 'categories'] as const,
@@ -13,6 +13,10 @@ export const qk = {
   adminPending: ['admin', 'pending'] as const,
   week: (kidId: string, from: string) => ['admin', 'week', kidId, from] as const,
   pinStatus: ['pin-status'] as const,
+  /** Persisted (prefix 'public') so a signed-in tablet still opens offline. */
+  me: (userId: string) => ['public', 'me', userId] as const,
+  adminFamily: ['admin', 'family'] as const,
+  adminOverview: ['admin', 'overview'] as const,
 }
 
 export const useCategories = () => useQuery({ queryKey: qk.categories, queryFn: fetchCategories })
@@ -30,3 +34,7 @@ export const useBoard = (date: string | 'today') =>
 
 export const usePendingCount = () =>
   useQuery({ queryKey: qk.pendingCount, queryFn: fetchPendingCount, staleTime: 0, refetchInterval: 30_000 })
+
+/** The signed-in account: its state (ok, invited…), family and super-admin flag. */
+export const useMe = (userId: string) =>
+  useQuery({ queryKey: qk.me(userId), queryFn: fetchMyStatus, staleTime: 0, refetchInterval: 5 * 60_000 })

@@ -814,3 +814,21 @@ a { color: var(--violet); }
   .shopbtn { width: 56px; padding: 0; justify-content: center; }
   .shopbtn__icon { width: 48px; height: 48px; background: none; }
 }
+
+/* ---------- v3: sign-in, welcome, family & admin ---------- */
+.auth { width: min(440px, 100%); display: grid; gap: 14px; padding: 28px 26px; border-radius: var(--radius); text-align: left; }
+.auth--splash { text-align: center; }
+.auth__logo { margin: 0; font-size: 52px; text-align: center; line-height: 1; }
+.auth__title { margin: 0; font-size: 28px; font-weight: 700; text-align: center; }
+.auth__sub { margin: -6px 0 4px; text-align: center; }
+.auth__wide { width: 100%; }
+.auth__or { display: flex; align-items: center; gap: 10px; color: var(--ink-faint); font-weight: 600; font-size: 14px; }
+.auth__or::before, .auth__or::after { content: ''; flex: 1; height: 1.5px; background: rgba(43, 35, 80, 0.12); }
+.auth__hint { margin: 4px 0 0; font-size: 14px; color: var(--ink-soft); text-align: center; line-height: 1.5; }
+.auth .link-btn { justify-self: center; font-size: 15px; min-height: 40px; }
+.auth .banner, .auth .form__error { margin: 0; }
+.invite-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 14px; }
+.invite-form .form__hint { flex-basis: 100%; margin: 0; }
+.panel .rows { margin-top: 10px; }
+.row__main .tag { margin-left: 6px; }
+.auth .field__hint { font-size: 14px; }

@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PinPad } from '../../components/PinPad'
-import { Modal } from '../../components/Modal'
-import { RecoveryHelp } from '../../components/RecoveryHelp'
 import { errorMessage, pinStatus, setupPin, verifyPin } from '../../lib/api'
 import { qk } from '../../lib/queries'
 import { useParentSession } from './ParentSession'
+import { ForgotPin } from './ForgotPin'
 import { ParentLayout } from './ParentLayout'
 
 /** Shows setup or unlock until the parent session holds a valid PIN. */
@@ -75,11 +74,7 @@ function Unlock() {
         error={lockedFor > 0 ? `Trop d'essais, attends ${lockedFor} s ⏳` : error}
         footer={<button className="link-btn" onClick={() => setHelp(true)}>Code oublié ?</button>}
       />
-      {help && (
-        <Modal title="Code oublié ?" onClose={() => setHelp(false)}>
-          <RecoveryHelp />
-        </Modal>
-      )}
+      {help && <ForgotPin onClose={() => setHelp(false)} />}
     </>
   )
 }

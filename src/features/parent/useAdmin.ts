@@ -30,6 +30,8 @@ export function useAdminAction() {
       } else if (isAuthError(res.error)) {
         toast('Mode parent verrouillé 🔒 ' + errorMessage(res), 'error')
         lock()
+        // The family was disabled or deleted meanwhile: let the gate show why.
+        if (res.error === 'no_family') await qc.invalidateQueries({ queryKey: ['public', 'me'] })
       } else {
         toast(errorMessage(res), 'error')
       }
@@ -42,11 +44,13 @@ export function useAdminAction() {
 /** Throwing variant for useQuery: unwraps admin list RPCs, locks on auth errors. */
 export function useAdminQueryFn<T>(call: (pin: string) => Promise<RpcResult<T>>) {
   const { pin, lock } = useParentSession()
+  const qc = useQueryClient()
   return async () => {
     if (!pin) throw new Error('locked')
     const res = await call(pin)
     if (res.ok) return res.data
     if (isAuthError(res.error)) lock()
+    if (res.error === 'no_family') qc.invalidateQueries({ queryKey: ['public', 'me'] })
     throw new Error(errorMessage(res))
   }
 }

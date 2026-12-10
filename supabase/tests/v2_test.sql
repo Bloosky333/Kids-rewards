@@ -1,5 +1,7 @@
--- Local test for the v2 functions. Run against a scratch DB after all migrations:
+-- Local test for the v2 functions. Run against a fresh scratch DB after all migrations
+-- (see supabase/tests/supabase_stubs.sql for the full recipe):
 --   psql -v ON_ERROR_STOP=1 -f supabase/tests/v2_test.sql
+-- Since v3 it runs as a signed-in parent of the family migrated from v2.
 -- Every check raises an exception on failure.
 \set QUIET on
 create or replace function pg_temp.check(cond boolean, label text) returns void language plpgsql as $$
@@ -8,7 +10,11 @@ begin
   raise notice 'ok  %', label;
 end $$;
 
-set role anon;
+insert into auth.users (id, email) values ('11111111-1111-4111-8111-111111111111', 'parent@example.test');
+insert into kids_rewards.members (user_id, family_id, first_name)
+select '11111111-1111-4111-8111-111111111111', id, 'Parent' from kids_rewards.families;
+select set_config('request.jwt.claims', '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}', false);
+set role authenticated;
 select pg_temp.check((kids_rewards.setup_pin('1234')->>'ok')::boolean, 'setup pin');
 
 -- kids
@@ -16,7 +22,7 @@ select set_config('t.lea', kids_rewards.upsert_kid('1234', null, 'Léa', '🦊',
 select set_config('t.tom', kids_rewards.upsert_kid('1234', null, 'Tom', '🐯', 'blue')->'data'->>'id', false);
 select pg_temp.check(kids_rewards.upsert_kid('0000', null, 'X', '😀', 'pink')->>'error' = 'invalid_pin', 'kid write needs pin');
 select pg_temp.check(kids_rewards.upsert_kid('1234', null, '', '😀', 'pink')->>'error' = 'invalid_input', 'kid name required');
-select pg_temp.check((select count(*) from kids_rewards.kids) = 2, 'anon can read active kids');
+select pg_temp.check((select count(*) from kids_rewards.kids) = 2, 'parent can read active kids');
 
 -- seeded "daily" tasks are planned for both kids today
 select pg_temp.check(jsonb_array_length(kids_rewards.day_board()->'kids') = 2, 'board has 2 kids');
@@ -97,13 +103,13 @@ select pg_temp.check(not (kids_rewards.admin_list_tasks('1234')->'data' @> jsonb
 -- privacy: no direct access to completions / planned_items
 do $$ begin
   perform 1 from kids_rewards.completions;
-  raise exception 'FAILED: anon read completions';
-exception when insufficient_privilege then raise notice 'ok  completions not readable by anon';
+  raise exception 'FAILED: client read completions';
+exception when insufficient_privilege then raise notice 'ok  completions not readable by clients';
 end $$;
 do $$ begin
   insert into kids_rewards.kids (name, emoji, color) values ('hack', '💀', 'pink');
-  raise exception 'FAILED: anon insert kid';
-exception when insufficient_privilege then raise notice 'ok  kids not writable by anon';
+  raise exception 'FAILED: client insert kid';
+exception when insufficient_privilege then raise notice 'ok  kids not writable by clients';
 end $$;
 reset role;
 \echo ALL V2 TESTS PASSED

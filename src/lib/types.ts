@@ -110,6 +110,62 @@ export interface WeekDay {
   items: { task_id: string; name: string; emoji: string; slot: Slot; at_time: string | null; one_off: boolean; planned_item_id: string | null }[]
 }
 
+// ---------- accounts & families (v3) ----------
+
+export type AccountState = 'ok' | 'disabled' | 'invited' | 'invite_expired' | 'no_family' | 'signed_out'
+export type InviteKind = 'new_family' | 'join_family'
+
+export interface MyStatus {
+  state: AccountState
+  user: { id: string; email: string; first_name: string | null }
+  family: { id: string; name: string; timezone: string } | null
+  super_admin: boolean
+  invite: { kind: InviteKind; expires_at: string; family_name: string | null } | null
+}
+
+export interface FamilyOverview {
+  name: string
+  timezone: string
+  parents: { user_id: string; first_name: string; email: string; is_me: boolean }[]
+  invites: { id: string; email: string; created_at: string; expires_at: string; expired: boolean }[]
+}
+
+export interface AdminFamily {
+  id: string
+  name: string
+  status: 'active' | 'disabled'
+  created_at: string
+  is_mine: boolean
+  kid_count: number
+  last_activity: string
+  parents: { first_name: string; email: string }[]
+}
+
+export interface AdminInvite {
+  id: string
+  email: string
+  kind: InviteKind
+  status: 'pending' | 'accepted' | 'revoked' | 'expired'
+  family_name: string | null
+  invited_by: string | null
+  created_at: string
+  expires_at: string
+  accepted_at: string | null
+}
+
+export interface AdminOverview { families: AdminFamily[]; invites: AdminInvite[] }
+
+/** Result of the kids-rewards-accounts Edge Function for invite / resend. */
+export interface InviteSent {
+  id: string
+  email: string
+  kind: InviteKind
+  expires_at: string
+  user_exists: boolean
+  email_sent: boolean
+  email_error?: string
+}
+
 // ---------- RPC ----------
 
 export type RpcError =
@@ -126,6 +182,17 @@ export type RpcError =
   | 'not_planned'
   | 'already_done'
   | 'approved_by_parent'
+  | 'no_family'
+  | 'not_allowed'
+  | 'invalid_email'
+  | 'already_member'
+  | 'already_invited'
+  | 'no_invite'
+  | 'invite_expired'
+  | 'invalid_invite'
+  | 'reauth_needed'
+  | 'own_family'
+  | 'invalid_timezone'
   | 'network'
 
 export type RpcResult<T> =

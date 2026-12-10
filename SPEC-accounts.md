@@ -1,6 +1,6 @@
 # Kids Rewards v3: Accounts, families & invitations
 
-Status: **specified, ready to implement** (decisions confirmed on 10 Dec). It extends [`SPEC.md`](SPEC.md) (v1) and [`SPEC-planning.md`](SPEC-planning.md) (v2).
+Status: **implemented** (10 Dec). See §11 for differences from this spec.. It extends [`SPEC.md`](SPEC.md) (v1) and [`SPEC-planning.md`](SPEC-planning.md) (v2).
 
 ## 1. Goals
 
@@ -214,3 +214,18 @@ Until step 4 is done, nobody can see the data, so the cut-over should be done in
 4. **Parent mode Famille tab:** family settings, parents and invites, account, in-app PIN reset.
 5. **Super-admin page.**
 6. **Cut-over:** bootstrap (§6.5) on production, README update, e2e mock updated for login.
+
+## 11. Implementation notes (differences from the spec above)
+
+- **Isolation by function owner.** The existing board and parent functions were not rewritten. Their owner became `kids_rewards_api`, a role without `bypassrls`, so RLS policies (`family_id = _family()`) filter every row they touch. New rows get `family_id` from a column default. Composite foreign keys `(family_id, x_id)` make cross-family links impossible even through a forged id. Account, invite and admin functions stay owned by `postgres` and filter explicitly.
+- **One Edge Function** (`kids-rewards-accounts`, actions `invite`, `resend`, `delete_family`) instead of two. All permission checks run in database functions with the caller's session. The function only sends emails and deletes accounts with the service role. Deploy it with `--no-verify-jwt`: it verifies the session itself.
+- **The super-admin page is `/parent/admin`** (a 🛡️ Admin tab in parent mode), not `/admin`. Every admin call needs the family PIN too, because the family tablet may be signed in with the super admin's account.
+- **Invites to an existing account** (e.g. someone whose first link expired) get a sign-in link instead of Supabase's invite email. The app shows the welcome screen either way. Supabase's link in the email expires after 24 h (project setting); the invite itself stays valid 7 days, and the invitee can ask for a new link on the login screen.
+- **Forgotten PIN:** the check reads the session's `amr` claim (time of the last password or email-link sign-in, within 5 minutes). On the PIN pad, *Code oublié ?* offers the password, an email link to `/parent`, and "J'ai ouvert un lien de connexion il y a moins de 5 minutes" for when the link opened in another tab.
+- **Starter kit:** the v1 seed: 8 categories; 3 daily missions (🛏️ Faire son lit, 🦷 Se brosser les dents, 📚 Lire 15 minutes); 2 bonus missions (🍽️ Mettre la table, 🤝 Aider sans qu'on demande); and 5 rewards (📱 30 min de tablette, 🎬 Choisir le film du soir, 🍦 Une glace, 🎠 Sortie au parc d'attractions, 🎁 Petit jouet surprise).
+- **The board's empty state** ("Ajoute tes enfants…") is the onboarding card for a new family.
+- **Signing out** sits in 👨‍👩‍👧 Famille → Mon compte, behind the PIN. Cached lists are cleared when another account (or nobody) signs in on the device.
+- **`app_settings`** is kept but unused. The old `reset_pin()` (SQL editor) is replaced by `reset_pin()` for signed-in parents, with the recent-sign-in check. The bootstrap is `kids_rewards.bootstrap_owner(email, first_name)` (README).
+- **The read-only helpers** `_plan`, `_assigned_kids`, `_today` and `_slot_for` stay callable by signed-in clients, as before v3. They now return only the caller's family data.
+- **Modals render in a portal** on `<body>`: a dialog opened from a glass list row was clipped by the row's backdrop filter.
+- **Tests:** `supabase/tests/v3_test.sql` (103 checks) and `supabase_stubs.sql` (local stand-ins for Supabase roles, `auth.users` and `auth.uid()/jwt()`). `v2_test.sql` now runs as a signed-in parent. The e2e mock fakes Supabase Auth and the Edge Function (28 scenarios).
