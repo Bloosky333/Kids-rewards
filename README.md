@@ -2,7 +2,7 @@
 
 A tablet-first family **day board**, inspired by Skylight. It has one column per kid, with tasks planned by time of day (Matin, Midi, Après-midi, Soir). Kids tick their tasks with a celebration, open their own space (Ma journée · Missions bonus · Boutique), and see the points they earned today. Parents manage kids, schedules, approvals and rewards in a PIN-protected parent mode. Balances stay with physical fake bills.
 
-Specs: [`SPEC.md`](SPEC.md) (v1: catalog, PIN, design) and [`SPEC-planning.md`](SPEC-planning.md) (v2: kids, planning, completions).
+Specs: [`SPEC.md`](SPEC.md) (v1: catalog, PIN, design), [`SPEC-planning.md`](SPEC-planning.md) (v2: kids, planning, completions) and [`SPEC-accounts.md`](SPEC-accounts.md) (v3: accounts, families, invitations).
 
 - **Stack:** React 18 + Vite + TypeScript, TanStack Query, `vite-plugin-pwa`, emoji-mart (French search via emojibase).
 - **Backend:** Supabase project *Personal*, dedicated `kids_rewards` schema. Migrations are in [`supabase/migrations`](supabase/migrations).
