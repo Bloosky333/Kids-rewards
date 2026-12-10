@@ -5,14 +5,19 @@ import { useBoard } from '../../lib/queries'
 import type { BoardItem, BoardKid, BonusItem } from '../../lib/types'
 import { useParentSession } from '../parent/ParentSession'
 import { KidColumn } from './KidColumn'
-import { useTick } from './useTick'
+import { useTick, type Tickable } from './useTick'
+import { Modal } from '../../components/Modal'
+import { UnlockPad } from '../parent/ParentGate'
 
 export function BoardPage() {
   const [params, setParams] = useSearchParams()
   const date = params.get('date') ?? 'today'
   const board = useBoard(date)
   const { pin, lock } = useParentSession()
-  const { toggle, busy } = useTick(board.data)
+  // Tapping a mission on another day while locked asks for the PIN here, then applies the tap,
+  // and the board stays on that day in parent mode.
+  const [askPin, setAskPin] = useState<{ kid: BoardKid; item: Tickable } | null>(null)
+  const { toggle, fixDay, busy } = useTick(board.data, (kid, item) => setAskPin({ kid, item }))
   const [phoneKid, setPhoneKid] = useState<string | null>(null)
 
   const b = board.data
@@ -69,7 +74,7 @@ export function BoardPage() {
         </div>
       )}
       {b && !b.is_today && !pin && (
-        <p className="banner banner--info board__banner">👀 Tu regardes un autre jour. Tu peux cocher seulement aujourd'hui.</p>
+        <p className="banner banner--info board__banner">👀 Tu regardes un autre jour. Tu peux cocher seulement aujourd'hui. (Parents : touche une mission pour corriger.)</p>
       )}
       {board.isError && b && <p className="banner banner--warn board__banner">📡 Pas de connexion : voici la dernière version connue.</p>}
 
@@ -108,6 +113,18 @@ export function BoardPage() {
         </>
       )}
 
+      {askPin && (
+        <Modal title="Corriger ce jour" onClose={() => setAskPin(null)}>
+          <UnlockPad
+            subtitle={`Code parent pour ${askPin.item.status ? 'décocher' : 'cocher'} « ${askPin.item.name} » (${askPin.kid.name})`}
+            onUnlocked={(code) => {
+              const { kid, item } = askPin
+              setAskPin(null)
+              fixDay(code, kid, item)
+            }}
+          />
+        </Modal>
+      )}
     </div>
   )
 }

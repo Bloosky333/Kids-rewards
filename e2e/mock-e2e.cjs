@@ -503,15 +503,31 @@ const until = async (fn, msg, ms = 5000) => { const t = Date.now(); while (!fn()
     await col('Léa').waitFor();
     expect(!page.url().includes('/boutique'), 'back on board');
   });
-  await step('Other days: kids cannot tick; navigation arrows', async () => {
+  await step('Other days: a tap asks for the PIN, cancel keeps it untouched; navigation arrows', async () => {
     await page.goto(BASE + '/');
     await col('Tom').waitFor();
     await page.getByRole('button', { name: 'Jour suivant' }).click();
     await page.getByText("Tu peux cocher seulement aujourd'hui.", { exact: false }).first().waitFor();
     await chip(col('Tom'), 'Faire son lit').click();
-    await page.getByText("Tu peux cocher seulement aujourd'hui 🙂").waitFor();
+    await page.getByRole('dialog').getByText(/Code parent pour cocher « Faire son lit »/).waitFor();
+    await page.waitForTimeout(400); await shot('14-other-day-pin');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
     expect(!db.completions.some((c) => c.date !== today), 'no completion on another day');
-    await page.waitForTimeout(400); await shot('14-other-day');
+    expect(!(await page.locator('.parent-strip').count()), 'still locked');
+    await page.getByRole('button', { name: /Revenir à aujourd'hui/i }).click();
+    await page.locator('.daynav__badge').waitFor();
+  });
+  await step('Parent taps a past day while locked: PIN dialog, fix applied, stays on that day', async () => {
+    await page.getByRole('button', { name: 'Jour précédent' }).click();
+    const shown = page.url();
+    await chip(col('Léa'), 'Se brosser les dents').click();
+    await page.getByRole('dialog').getByText(/Code parent pour/).waitFor();
+    await typePin('1234');
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await until(() => db.completions.some((c) => c.date === addDays(today, -1) && c.kid_id === lea.id && c.approved_by_parent), 'tap applied after unlock');
+    await page.locator('.parent-strip').waitFor();
+    expect(page.url() === shown && !(await page.locator('.daynav__badge').count()), 'still on the shown day');
     await page.getByRole('button', { name: /Revenir à aujourd'hui/i }).click();
     await page.locator('.daynav__badge').waitFor();
   });

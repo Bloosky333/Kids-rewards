@@ -6,19 +6,34 @@ import type { Board, BoardKid } from '../../lib/types'
 import { useToast } from '../../components/Toast'
 import { useParentSession } from '../parent/ParentSession'
 
-type Tickable = { task_id: string; status: string | null; name: string }
+export type Tickable = { task_id: string; status: string | null; name: string }
 
 /**
  * One tap = toggle. Today: anyone can tick / untick (celebration on tick).
- * Other days: only an unlocked parent can fix (set_completion).
+ * Other days: only an unlocked parent can fix (set_completion). While locked, onLocked is
+ * called instead (the board then asks for the PIN and calls fixDay with it).
  */
-export function useTick(board: Board | undefined) {
+export function useTick(board: Board | undefined, onLocked?: (kid: BoardKid, item: Tickable) => void) {
   const qc = useQueryClient()
   const toast = useToast()
   const { pin } = useParentSession()
   const [busy, setBusy] = useState<string | null>(null)
 
   const refresh = useCallback(() => qc.invalidateQueries({ queryKey: ['public', 'board'] }), [qc])
+
+  /** Parent fix on the day shown (any day): toggles the item with set_completion. */
+  const fixDay = useCallback(
+    async (parentPin: string, kid: BoardKid, item: Tickable) => {
+      if (!board) return
+      const k = `${kid.id}:${item.task_id}`
+      setBusy(k)
+      const res = await setCompletion(parentPin, kid.id, item.task_id, board.date, !item.status)
+      setBusy(null)
+      if (!res.ok) toast(errorMessage(res), 'error')
+      await refresh()
+    },
+    [board, refresh, toast],
+  )
 
   const toggle = useCallback(
     async (kid: BoardKid, item: Tickable, el: Element | null) => {
@@ -27,15 +42,9 @@ export function useTick(board: Board | undefined) {
       if (busy === k) return
 
       if (!board.is_today) {
-        if (!pin) {
-          toast("Tu peux cocher seulement aujourd'hui 🙂", 'info')
-          return
-        }
-        setBusy(k)
-        const res = await setCompletion(pin, kid.id, item.task_id, board.date, !item.status)
-        setBusy(null)
-        if (!res.ok) toast(errorMessage(res), 'error')
-        await refresh()
+        if (pin) await fixDay(pin, kid, item)
+        else if (onLocked) onLocked(kid, item)
+        else toast("Tu peux cocher seulement aujourd'hui 🙂", 'info')
         return
       }
 
@@ -65,8 +74,8 @@ export function useTick(board: Board | undefined) {
       }
       await refresh()
     },
-    [board, pin, busy, refresh, toast],
+    [board, pin, busy, refresh, toast, fixDay, onLocked],
   )
 
-  return { toggle, busy }
+  return { toggle, fixDay, busy }
 }

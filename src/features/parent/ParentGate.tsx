@@ -37,6 +37,14 @@ export function ParentGate() {
 }
 
 function Unlock() {
+  return <UnlockPad />
+}
+
+/**
+ * PIN pad that unlocks parent mode (lockout countdown + forgotten PIN included).
+ * Also used on the board, in a dialog, to fix another day without leaving it.
+ */
+export function UnlockPad({ subtitle = 'Tape le code parent', onUnlocked }: { subtitle?: string; onUnlocked?: (pin: string) => void }) {
   const { unlock } = useParentSession()
   const [error, setError] = useState<string | null>(null)
   const [lockedFor, setLockedFor] = useState(0)
@@ -53,6 +61,7 @@ function Unlock() {
     const res = await verifyPin(code)
     if (res.ok) {
       unlock(code)
+      onUnlocked?.(code)
       return
     }
     if (res.error === 'locked') {
@@ -68,7 +77,7 @@ function Unlock() {
     <>
       <PinPad
         title="🔒 Mode parent"
-        subtitle="Tape le code parent"
+        subtitle={subtitle}
         onComplete={submit}
         disabled={lockedFor > 0}
         error={lockedFor > 0 ? `Trop d'essais, attends ${lockedFor} s ⏳` : error}
